@@ -2769,6 +2769,121 @@
     };
 
     window.testGithubConnection = async function() {
+        // Helper decode Base64 UTF-8 (aman untuk huruf/simbol bahasa Indonesia)
+    window.base64ToUtf8 = function(b64) {
+        return decodeURIComponent(escape(atob(b64.replace(/\s/g, ''))));
+    };
+
+    // Helper: Ambil gambar dari GitHub lalu ubah ke URL Raw/DataURL agar tampil di web & cetak A4
+    window.githubGetImageUrl = async function(filePath) {
+        const cfg = appState.githubConfig;
+        if (!filePath || filePath.startsWith('data:image') || filePath.startsWith('http')) {
+            return filePath;
+        }
+        try {
+            const url = `https://api.github.com/repos/${cfg.owner}/${cfg.repo}/contents/${filePath}?ref=${cfg.branch}`;
+            const res = await fetch(url, {
+                headers: {
+                    'Authorization': `Bearer ${cfg.token}`,
+                    'Accept': 'application/vnd.github+json'
+                }
+            });
+            if (!res.ok) return '';
+            const json = await res.json();
+            const ext = filePath.toLowerCase().endsWith('.png') ? 'png' : 'jpeg';
+            return `data:image/${ext};base64,${json.content.replace(/\s/g, '')}`;
+        } catch (e) {
+            return '';
+        }
+    };
+
+    // FUNGSI UTAMA: Tarik Semua Data Siswa dari GitHub (Gabung/Update per ID)
+    window.pullAllStudentsFromGitHub = async function() {
+        const cfg = appState.githubConfig;
+        if (!cfg.owner || !cfg.repo || !cfg.token) {
+            showToast('Lengkapi Username, Repo, dan Token GitHub terlebih dahulu.', 'error');
+            return;
+        }
+
+        try {
+            showToast('Memindai folder data di GitHub...');
+            const headers = {
+                'Authorization': `Bearer ${cfg.token}`,
+                'Accept': 'application/vnd.github+json',
+                'X-GitHub-Api-Version': '2022-11-28'
+            };
+
+            // 1. Ambil daftar seluruh file di repo sekaligus (1x API call)
+            const treeRes = await fetch(
+                `https://api.github.com/repos/${cfg.owner}/${cfg.repo}/git/trees/${cfg.branch}?recursive=1`,
+                { headers }
+            );
+            if (!treeRes.ok) {
+                throw new Error('Gagal membaca struktur folder GitHub (cek branch/token).');
+            }
+            const treeData = await treeRes.json();
+            const jsonFiles = (treeData.tree || []).filter(
+                item => item.type === 'blob' && item.path.startsWith('data/') && item.path.endsWith('/data.json')
+            );
+
+            if (jsonFiles.length === 0) {
+                showToast('Belum ada data siswa di folder data/ GitHub.', 'error');
+                return;
+            }
+
+            let addedCount = 0;
+            let updatedCount = 0;
+
+            // 2. Unduh tiap data.json lalu gabungkan (merge) berdasarkan ID siswa
+            for (const file of jsonFiles) {
+                const res = await fetch(
+                    `https://api.github.com/repos/${cfg.owner}/${cfg.repo}/contents/${file.path}?ref=${cfg.branch}`,
+                    { headers }
+                );
+                if (!res.ok) continue;
+                const fileJson = await res.json();
+                const remoteStd = JSON.parse(base64ToUtf8(fileJson.content));
+
+                // Muat ulang pas foto jika berupa path GitHub
+                if (remoteStd.pasFoto && !remoteStd.pasFoto.startsWith('data:image')) {
+                    remoteStd.pasFoto = await githubGetImageUrl(remoteStd.pasFoto);
+                }
+
+                // Muat ulang foto kegiatan jika berupa path GitHub
+                if (remoteStd.sections) {
+                    for (const sec of LPPA_SECTIONS) {
+                        const secData = remoteStd.sections[sec.key];
+                        if (!secData || !Array.isArray(secData.photos)) continue;
+                        for (let i = 0; i < secData.photos.length; i++) {
+                            const p = secData.photos[i];
+                            if (p && !p.startsWith('data:image')) {
+                                secData.photos[i] = await githubGetImageUrl(p);
+                            }
+                        }
+                    }
+                }
+
+                // Cek apakah siswa dengan ID yang sama sudah ada di perangkat ini
+                const localIdx = appState.students.findIndex(s => s.id === remoteStd.id);
+                if (localIdx !== -1) {
+                    appState.students[localIdx] = remoteStd;
+                    updatedCount++;
+                } else {
+                    appState.students.push(remoteStd);
+                    addedCount++;
+                }
+            }
+
+            cfg.lastSync = new Date().toLocaleString('id-ID') + ' (Pull)';
+            saveState(true);
+            renderStudentSidebar();
+            if (appState.activeTab === 'github') renderGithubView();
+            showToast(`Berhasil tarik data! (${addedCount} baru, ${updatedCount} diperbarui)`);
+        } catch (err) {
+            console.error(err);
+            showToast(`Gagal tarik data: ${err.message}`, 'error');
+        }
+    };
         const cfg = appState.githubConfig;
         if (!cfg.owner || !cfg.repo || !cfg.token) {
             showToast('Lengkapi Username, Repo, dan Token.', 'error');
@@ -2835,8 +2950,16 @@
                         </code>
                     </div>
                     <div class="flex flex-wrap gap-2">
-                        <button type="button" onclick="syncStudentToGitHub(getActiveStudent())" class="px-4 py-2.5 rounded-xl bg-angkasa-600 hover:bg-angkasa-700 text-white text-xs font-bold shadow-xs">Sync Siswa Aktif</button>
-                        <button type="button" onclick="syncAllStudentsToGitHub()" class="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs">Sync Semua (${appState.students.length})</button>
+  
+                        <button type="button" onclick="pullAllStudentsFromGitHub()" class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold shadow-xs flex items-center gap-1.5">
+                            <i class="fa-solid fa-cloud-arrow-down"></i> Tarik Data (Pull)
+                        </button>
+                        <button type="button" onclick="syncStudentToGitHub(getActiveStudent())" class="px-4 py-2.5 rounded-xl bg-angkasa-600 hover:bg-angkasa-700 text-white text-xs font-bold shadow-xs">
+                            Sync Siswa Aktif
+                        </button>
+                        <button type="button" onclick="syncAllStudentsToGitHub()" class="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs">
+                            Sync Semua (${appState.students.length})
+                        </button>
                     </div>
                 </div>
             </div>
