@@ -2719,10 +2719,12 @@
         const baseFolder = getStudentGithubFolder(std);
         const dataToSave = JSON.parse(JSON.stringify(std));
         try {
-            showToast(`Menyimpan ${std.panggilan || std.nama} ke GitHub...`);
-            if (dataToSave.pasFoto && dataToSave.pasFoto.startsWith('data:image')) {
+            showToast(`Menyimpan ${std.panggilan || std.nama} ke GitHub...`); // <--- TARUH DI SINI
+           if (dataToSave.pasFoto && dataToSave.pasFoto.startsWith('data:image')) {
+                const isPng = dataToSave.pasFoto.startsWith('data:image/png');
+                const ext = isPng ? 'png' : 'jpg';
                 const base64Data = dataToSave.pasFoto.split(',')[1];
-                const fotoPath = `${baseFolder}/pas-foto.jpg`;
+                const fotoPath = `${baseFolder}/pas-foto.${ext}`;
                 await githubPutFile(fotoPath, base64Data, `Upload pas foto ${std.nama}`);
                 dataToSave.pasFoto = fotoPath;
             }
@@ -2732,8 +2734,10 @@
                 for (let i = 0; i < secData.photos.length; i++) {
                     const p = secData.photos[i];
                     if (p && p.startsWith('data:image')) {
+                        const isPng = p.startsWith('data:image/png');
+                        const ext = isPng ? 'png' : 'jpg';
                         const base64Data = p.split(',')[1];
-                        const imgPath = `${baseFolder}/foto/${sec.key}-${i + 1}.jpg`;
+                        const imgPath = `${baseFolder}/foto/${sec.key}-${i + 1}.${ext}`;
                         await githubPutFile(imgPath, base64Data, `Upload foto ${sec.key} #${i + 1} - ${std.nama}`);
                         secData.photos[i] = imgPath;
                     }
@@ -2768,12 +2772,34 @@
         showToast(`Selesai! ${okCount}/${appState.students.length} siswa tersimpan.`);
     };
 
-    window.testGithubConnection = async function() {
-        // Helper decode Base64 UTF-8 (aman untuk huruf/simbol bahasa Indonesia)
+window.testGithubConnection = async function() {
+        const cfg = appState.githubConfig;
+        if (!cfg.owner || !cfg.repo || !cfg.token) {
+            showToast('Lengkapi Username, Repo, dan Token.', 'error');
+            return;
+        }
+        try {
+            const res = await fetch(`https://api.github.com/repos/${cfg.owner}/${cfg.repo}`, {
+                headers: { 'Authorization': `Bearer ${cfg.token}`, 'Accept': 'application/vnd.github+json' }
+            });
+            if (!res.ok) throw new Error('Akses ditolak / Repo tidak ditemukan');
+            showToast(`Koneksi ke ${cfg.owner}/${cfg.repo} berhasil!`);
+        } catch (e) {
+            showToast(`Gagal: ${e.message}`, 'error');
+        }
+    };
+
+    window.clearGithubToken = function() {
+        appState.githubConfig.token = '';
+        saveState(true);
+        renderGithubView();
+        showToast('Token GitHub dihapus dari perangkat ini.');
+    };
+
+    // Helper decode Base64 UTF-8 (aman untuk huruf/simbol bahasa Indonesia)
     window.base64ToUtf8 = function(b64) {
         return decodeURIComponent(escape(atob(b64.replace(/\s/g, ''))));
     };
-
     // Helper: Ambil gambar dari GitHub lalu ubah ke URL Raw/DataURL agar tampil di web & cetak A4
     window.githubGetImageUrl = async function(filePath) {
         const cfg = appState.githubConfig;
