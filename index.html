@@ -2910,21 +2910,7 @@ window.testGithubConnection = async function() {
             showToast(`Gagal tarik data: ${err.message}`, 'error');
         }
     };
-        const cfg = appState.githubConfig;
-        if (!cfg.owner || !cfg.repo || !cfg.token) {
-            showToast('Lengkapi Username, Repo, dan Token.', 'error');
-            return;
-        }
-        try {
-            const res = await fetch(`https://api.github.com/repos/${cfg.owner}/${cfg.repo}`, {
-                headers: { 'Authorization': `Bearer ${cfg.token}`, 'Accept': 'application/vnd.github+json' }
-            });
-            if (!res.ok) throw new Error('Akses ditolak / Repo tidak ditemukan');
-            showToast(`Koneksi ke ${cfg.owner}/${cfg.repo} berhasil!`);
-        } catch (e) {
-            showToast(`Gagal: ${e.message}`, 'error');
-        }
-    };
+      
 
     // 7. Render Halaman Tab GitHub
     window.renderGithubView = function() {
